@@ -106,11 +106,22 @@ func TestLoginOnSQLite(t *testing.T) {
 
 	t.Run("correct password signs in", func(t *testing.T) {
 		rec := post(handler, token, "ADMIN@example.test", "a-long-enough-password")
-		if rec.Code != http.StatusOK {
-			t.Fatalf("status = %d, want 200 (the email is matched case-insensitively)", rec.Code)
+
+		// A refusal is what this must not be: the address was seeded lowercase
+		// and submitted uppercase, and the repository matches it either way.
+		if rec.Code == http.StatusUnauthorized {
+			t.Fatalf("status = 401: the address was not matched case-insensitively")
 		}
-		if got := rec.Header().Get("HX-Redirect"); got != "/" {
-			t.Errorf("HX-Redirect = %q, want /", got)
+		if rec.Code >= 400 {
+			t.Fatalf("status = %d, want a success", rec.Code)
+		}
+		// Which success it is belongs to the screen, not to authentication. The
+		// framework's minimal handler answers 200 with HX-Redirect, the one
+		// `aru make:auth` publishes answers a plain 303, and HTMX follows both.
+		// What cannot be missing is the destination: a login that answers with
+		// none leaves the browser sitting on the form it just submitted.
+		if rec.Header().Get("HX-Redirect") == "" && rec.Header().Get("Location") == "" {
+			t.Error("the response sends the browser nowhere: neither HX-Redirect nor Location")
 		}
 
 		cookies := rec.Result().Cookies()

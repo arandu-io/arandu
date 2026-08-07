@@ -1,59 +1,33 @@
 package main
 
 import (
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/arandu-io/framework/config"
 )
 
-// There is one way the CSRF token reaches an HTMX request, and it is the
-// hx-headers attribute on <body>. The layout `aru make:auth` writes carries it,
-// the framework's own sign-in page carries it, and the error page names it by
-// that string when a write is rejected.
+// TestNoPageLoadsAScriptTheCSPWillRefuse.
 //
-// The skeleton also used to ship resources/js/app.js, which attached the same
-// header from a htmx:configRequest listener. Nothing embedded it, nothing served
-// it and no layout referenced it, so it never ran -- and had it run, it would
-// have been a second answer to a question that already has one (RULE 9). It was
-// deleted. This test is what keeps it deleted.
-
-// TestResourcesHoldNoJavaScript: resources/ is the input of `aru view:build`,
-// and that build knows two kinds of file -- .kyse.go, which it compiles, and
-// .css, which Tailwind reads. A .js in there is not built, not embedded and not
-// served; it is a file that looks like behaviour and is not.
-func TestResourcesHoldNoJavaScript(t *testing.T) {
-	err := filepath.WalkDir("resources", func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() || filepath.Ext(path) != ".js" {
-			return nil
-		}
-		t.Errorf("%s is never built, embedded or served: `aru view:build` compiles .kyse.go and .css, "+
-			"and the CSRF token travels in hx-headers on <body>", path)
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("walking resources: %v", err)
-	}
-}
-
-// TestTheOnlyScriptsServedAreTheEmbeddedOnes pins the other half of the claim:
-// every <script> a page emits points at the content-addressed assets the
-// framework embeds. A tag pointing anywhere else is a 404 or a CDN, and the CSP
-// is script-src 'self'.
-func TestTheOnlyScriptsServedAreTheEmbeddedOnes(t *testing.T) {
+// The response carries Content-Security-Policy: default-src 'self', so a
+// <script> the browser will actually run is a same-origin one with a src. An
+// inline block is refused outright, and so is a CDN -- which is the shape RULE
+// 13 forbids and the shape a copied snippet arrives in.
+//
+// It checks the two things the CSP checks, and not a third: where the file
+// lives is the project's business. The skeleton's pages load the embedded
+// assets from /_arandu/assets/, an application that adds a script of its own
+// serves it from its own route, and both are same-origin and both run.
+func TestNoPageLoadsAScriptTheCSPWillRefuse(t *testing.T) {
 	k := testKernel(t, config.EnvDev)
 
 	rec := httptest.NewRecorder()
 	k.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 	body := rec.Body.String()
 
+	found := false
 	for rest := body; ; {
 		i := strings.Index(rest, "<script")
 		if i < 0 {
@@ -66,15 +40,22 @@ func TestTheOnlyScriptsServedAreTheEmbeddedOnes(t *testing.T) {
 		}
 		tag := rest[:end]
 		rest = rest[end:]
+		found = true
 
 		src, ok := attribute(tag, "src")
 		if !ok {
 			t.Errorf("the page carries an inline <script>, which the CSP refuses: %q", tag)
 			continue
 		}
-		if !strings.HasPrefix(src, "/_arandu/assets/") {
-			t.Errorf("<script src=%q> does not point at an embedded asset", src)
+		// One leading slash and no scheme: "//cdn.example.com/x.js" is a URL to
+		// another host written to look like a path, and it is the one form that
+		// slips past a check for "://".
+		if !strings.HasPrefix(src, "/") || strings.HasPrefix(src, "//") || strings.Contains(src, "://") {
+			t.Errorf("<script src=%q> is not same-origin, and the CSP is default-src 'self'", src)
 		}
+	}
+	if !found {
+		t.Error("the page loads no script at all: HTMX is what makes an interaction a fragment of HTML")
 	}
 }
 

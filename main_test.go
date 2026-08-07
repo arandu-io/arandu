@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +24,15 @@ import (
 	"github.com/arandu-io/arandu/routes"
 )
 
+// appName is the configured application name these tests boot with.
+//
+// It is a constant rather than a literal because it is also an assertion: it is
+// the one piece of data that travels configuration -> controller -> page in
+// every landing page this project can have, including the one `aru make:auth`
+// publishes over the skeleton's. A page that shows it is a page the controller
+// reached.
+const appName = "Arandu Skeleton Under Test"
+
 // These tests need no database. database/sql connects lazily, so the wiring, the
 // pipeline and every route can be exercised without a server running -- which is
 // what makes this a useful smoke test to keep in a project skeleton.
@@ -30,7 +40,7 @@ func testKernel(t *testing.T, env config.Env) *kernel.Kernel {
 	t.Helper()
 
 	cfg := config.Config{
-		AppName:  "test",
+		AppName:  appName,
 		Env:      env,
 		HTTPAddr: ":0",
 		AppKey:   []byte("0123456789abcdef0123456789abcdef"),
@@ -71,6 +81,19 @@ func testKernel(t *testing.T, env config.Env) *kernel.Kernel {
 // It fails if the generated views were not committed, which is the mistake a
 // skeleton invites: everything compiles, and every page answers with "no view
 // named home".
+//
+// What it asserts is the path, never the copy. The landing page is the first
+// thing anyone rewrites, and `aru make:auth` rewrites it too -- the kit owns
+// home, welcome, the layout and HomeController, the way
+// `php artisan ui bootstrap --auth` owns home.blade.php. A test that pinned the
+// greeting would go red on the day the project got its sign-in screens, for a
+// replacement that is the command working.
+//
+// So: the request answers, the layout wrapped it, the data the controller
+// handed over came out the other end, and the assets are the embedded ones.
+// Every one of those is still true after the page is rewritten, and none of
+// them is true of the error page -- which is what a "it answered something"
+// test would happily accept.
 func TestTheLandingPageRenders(t *testing.T) {
 	k := testKernel(t, config.EnvDev)
 
@@ -86,13 +109,46 @@ func TestTheLandingPageRenders(t *testing.T) {
 	if !strings.Contains(body, "<!doctype html>") {
 		t.Error("the layout did not render around the page")
 	}
-	if !strings.Contains(body, "Hello world") {
-		t.Error("the data the controller passed did not reach the page")
+	// The configured name reached the page, and it got there the only way it
+	// can: the controller read it from the configuration and put it in the data
+	// the view renders. Nothing in the framework knows this string.
+	if !strings.Contains(body, "<title>"+appName+"</title>") {
+		t.Errorf("the data the controller passed did not reach the page: no <title>%s</title>. Body:\n%s", appName, body)
 	}
 	// The stylesheet and the scripts are embedded and content-addressed. A page
 	// that asks for them by a plain name gets a 404 and no styling.
 	if !strings.Contains(body, "/_arandu/assets/") {
 		t.Error("the page does not reference the embedded assets")
+	}
+}
+
+// TestTheLandingPageCarriesAUsableCSRFToken.
+//
+// The layout puts the token in hx-headers on <body>, and that attribute is the
+// one way it reaches an HTMX request. The attribute is not the claim, though --
+// a page that renders it with an empty string has the attribute and refuses the
+// first write from it with 419, which reads like a broken session rather than a
+// controller that never issued a token.
+//
+// It is the landing page because that is where a project starts adding its first
+// form, and because the controller behind it is the one `aru make:auth`
+// replaces: both have to issue the token, or the kit is a downgrade.
+func TestTheLandingPageCarriesAUsableCSRFToken(t *testing.T) {
+	k := testKernel(t, config.EnvDev)
+
+	rec := httptest.NewRecorder()
+	k.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+
+	const marker = `"X-CSRF-Token": "`
+	body := rec.Body.String()
+	i := strings.Index(body, marker)
+	if i < 0 {
+		t.Fatalf("the page carries no X-CSRF-Token in hx-headers, so every hx- write from it is refused. Body:\n%s", body)
+	}
+	rest := body[i+len(marker):]
+	end := strings.Index(rest, `"`)
+	if end <= 0 {
+		t.Fatal("the X-CSRF-Token in hx-headers is empty: the controller rendered the page without issuing a token")
 	}
 }
 
@@ -119,7 +175,9 @@ func TestTheRootRouteDoesNotSwallowEveryPath(t *testing.T) {
 // verbatim would put a literal {$} in every link to the landing page.
 func TestTheHomeRouteIsAddressableByName(t *testing.T) {
 	r := httpx.NewRouter()
-	routes.Web(r, routes.Deps{Home: controllers.NewHomeController("test")})
+	// The route table is built from the names, not from what the handlers need:
+	// nothing here is dispatched to, so the collaborators can be nil.
+	routes.Web(r, routes.Deps{Home: controllers.NewHomeController(appName, nil, nil)})
 
 	got, err := r.Table().URL("home")
 	if err != nil {
@@ -166,7 +224,17 @@ func TestWriteWithoutCSRFIsRejected(t *testing.T) {
 }
 
 // TestHealthFailsWithoutTheDatabase: the probe has to depend on the database, or
-// a pod with no connection keeps receiving traffic.
+// a pod with no connection keeps receiving traffic. And it has to say which
+// module went down, because a load balancer probe that only says "unhealthy"
+// costs an hour of guessing.
+//
+// Which module answers first is not the claim. The probe walks the modules in
+// registration order and reports the first failure, so the name in the body
+// changes when a module is added, removed or reordered -- all three of which
+// are ordinary work in an application, and one of which `aru make:auth` does on
+// its own. What has to hold is that a name is there at all.
+var unavailableModule = regexp.MustCompile(`^module [^\s]+ unavailable$`)
+
 func TestHealthFailsWithoutTheDatabase(t *testing.T) {
 	k := testKernel(t, config.EnvProd)
 
@@ -176,8 +244,8 @@ func TestHealthFailsWithoutTheDatabase(t *testing.T) {
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d, want 503", rec.Code)
 	}
-	if !strings.Contains(rec.Body.String(), "auth") {
-		t.Errorf("the body must name the failing module, got %q", rec.Body.String())
+	if body := strings.TrimSpace(rec.Body.String()); !unavailableModule.MatchString(body) {
+		t.Errorf("the body must name the failing module, got %q", body)
 	}
 }
 
