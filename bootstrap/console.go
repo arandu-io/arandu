@@ -90,7 +90,9 @@ func Dispatch(command string, args []string) error {
 		return scheduleRun(ctx, app.Scheduler, args)
 
 	case "work":
-		return work(ctx, k, app.Queue, cfg.Queue, args)
+		// The provider is the one newQueueDeps built, so the worker records a
+		// park in the table the queue:failed commands list.
+		return work(ctx, k, app.Queue, newQueueDeps(app, db).failures, cfg.Queue, args)
 
 	case "Version":
 		fmt.Printf("%s %s (%s)\n", cfg.App.Name, Version, Commit)

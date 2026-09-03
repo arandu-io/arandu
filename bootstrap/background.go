@@ -14,6 +14,7 @@ import (
 	"github.com/arandu-io/framework/kernel"
 	"github.com/arandu-io/framework/scheduler"
 	"github.com/arandu-io/hesape/queue"
+	"github.com/arandu-io/hesape/queue/failed"
 
 	appconfig "github.com/arandu-io/arandu/config"
 )
@@ -132,7 +133,12 @@ func WorkerOptions(cfg appconfig.Queue, args []string) (queue.WorkerOptions, err
 }
 
 // work drains a job queue until interrupted.
-func work(ctx context.Context, k *kernel.Kernel, store queue.Queue, cfg appconfig.Queue, args []string) error {
+//
+// failures is the same provider the queue:failed commands read. Giving the
+// worker a different one -- or none -- is what makes `aru queue:failed` answer
+// empty after a job gave up: the worker would record the park where only the
+// driver can see it, and the command would keep reading the table it owns.
+func work(ctx context.Context, k *kernel.Kernel, store queue.Queue, failures failed.FailedJobProvider, cfg appconfig.Queue, args []string) error {
 	opts, err := WorkerOptions(cfg, args)
 	if err != nil {
 		return err
@@ -156,7 +162,7 @@ func work(ctx context.Context, k *kernel.Kernel, store queue.Queue, cfg appconfi
 	// has to be answerable from the configuration alone.
 	opts.Recorder = k.Recorder()
 
-	w := queue.NewWorker(store, opts)
+	w := queue.NewWorker(store, opts).SetFailedJobs(failures)
 	registerHandlers(w)
 
 	if len(w.Names()) == 0 {
