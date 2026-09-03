@@ -148,3 +148,37 @@ jobs:
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@latest
           govulncheck ./...
+
+  # The application the Auth UI publisher produces, which is not the one the job
+  # above builds.
+  #
+  # `go run github.com/arandu-io/ui@latest auth` writes controllers, views and
+  # mail templates into the project. The skeleton holds none of them, so
+  # tests/NativeAuthSession sits behind the authui build tag -- it imports
+  # app/Http/Controllers/Auth, which exists only after the command has run. A
+  # tagged suite is a suite no other step compiles, and the published state was
+  # therefore built by the first person to publish it and by nothing else.
+  #
+  # A job of its own rather than a step, because it is minutes: it publishes
+  # into a copy of the committed tree, compiles the views there, and runs the
+  # tagged suite under race inside it. Failing here is failing the build.
+  published-auth-ui:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+
+      # The published views are build output, so the copy does not compile until
+      # this has run inside it. The suite calls the CLI itself and fails with an
+      # explicit message if it is absent.
+      - name: install the CLI
+        run: |
+          go install github.com/arandu-io/aru@latest
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: publish the Auth UI and build what it produced
+        run: go test -count=1 -timeout 20m -tags authuipublish -v ./tests/PublishedAuthUI/...

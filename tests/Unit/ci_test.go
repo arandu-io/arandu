@@ -92,3 +92,74 @@ func TestTheWorkflowIsWrittenInEnglish(t *testing.T) {
 		}
 	}
 }
+
+// TestTheWorkflowBuildsTheApplicationThePublisherProduces.
+//
+// `go test -race ./...` cannot reach tests/PublishedAuthUI: that suite is
+// behind a build tag of its own, because it publishes the Auth UI into a copy
+// of this project and compiles it, which is minutes rather than seconds.
+//
+// So the tag has to be named by a step, and it is the only way the published
+// state gets built at all: the skeleton does not contain the controllers the
+// publisher writes, tests/NativeAuthSession is tagged authui because it imports
+// them, and neither `go build ./...` nor `go test ./...` compiles a suite whose
+// tag nobody passes. Without this job the published application is proved by
+// the first person who publishes it.
+func TestTheWorkflowBuildsTheApplicationThePublisherProduces(t *testing.T) {
+	body := workflow(t)
+
+	const tag = "authuipublish"
+	if !strings.Contains(body, "-tags "+tag) && !strings.Contains(body, "-tags="+tag) {
+		t.Fatalf("no step in %s runs `go test -tags %s`, so the application the Auth UI "+
+			"publisher produces is never built", workflowPath, tag)
+	}
+
+	job := jobNaming(t, body, tag)
+	if !strings.Contains(job, "tests/PublishedAuthUI") {
+		t.Errorf("the job carrying -tags %s does not name tests/PublishedAuthUI, so what it runs "+
+			"is whatever else the tag happens to select", tag)
+	}
+	// The suite shells out to `aru view:build`: the published views are build
+	// output, and without them the copy fails to compile for a reason that has
+	// nothing to do with the publisher.
+	if !strings.Contains(job, "arandu-io/aru") {
+		t.Errorf("the job carrying -tags %s does not install the CLI, so it fails on a missing "+
+			"command rather than on the publisher it is checking", tag)
+	}
+}
+
+// jobNaming is the block of the workflow's one job that mentions marker.
+//
+// Read by indentation rather than parsed, which is what keeps this file free of
+// a YAML dependency the skeleton would then ship. A job is a two-space key
+// under `jobs:`, and everything below it is indented further.
+func jobNaming(t *testing.T, body, marker string) string {
+	t.Helper()
+
+	var (
+		blocks  []string
+		current []string
+	)
+	inJobs := false
+	for _, line := range strings.Split(body, "\n") {
+		switch {
+		case line == "jobs:":
+			inJobs = true
+		case !inJobs:
+		case strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "   ") && strings.HasSuffix(strings.TrimSpace(line), ":"):
+			blocks = append(blocks, strings.Join(current, "\n"))
+			current = []string{line}
+		default:
+			current = append(current, line)
+		}
+	}
+	blocks = append(blocks, strings.Join(current, "\n"))
+
+	for _, block := range blocks {
+		if strings.Contains(block, marker) {
+			return block
+		}
+	}
+	t.Fatalf("%s mentions %q outside every job, so no job runs it", workflowPath, marker)
+	return ""
+}
