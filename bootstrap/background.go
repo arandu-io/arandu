@@ -167,7 +167,11 @@ func work(ctx context.Context, k *kernel.Kernel, store queue.Queue, cfg appconfi
 	// The worker owns the signal, because it is the process. Draining what is
 	// in flight before exiting is what stops a deploy from leaving half-done
 	// work behind a lease nobody will release.
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	//
+	// The signal arrives on a context of its own rather than on the one the
+	// worker runs with. See DrainWorker for why the difference is the whole
+	// behaviour.
+	signalled, stop := signal.NotifyContext(context.WithoutCancel(ctx), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	// The loop answers with an exit status as well as an error, and the status
@@ -175,8 +179,62 @@ func work(ctx context.Context, k *kernel.Kernel, store queue.Queue, cfg appconfi
 	// put one. Nothing is lost by it: the status is anything other than zero
 	// only when a memory limit stops the worker, and this one sets none, so the
 	// interrupt above is the only way the loop ends.
-	_, err = w.Daemon(ctx)
+	_, err = DrainWorker(ctx, w, signalled.Done(), cfg.ShutdownGrace)
 	return err
+}
+
+// DrainWorker runs the worker until stopped is closed, then gives what it had
+// already reserved until grace elapses to settle.
+//
+// It is exported for the reason WorkerOptions is: the loop does not return
+// until it is interrupted, so the only way to ask what a shutdown does to a job
+// that was in flight is to drive this function with a queue that records it.
+//
+// Closing stopped does not cancel the context the worker runs with, and that is
+// the whole of it. A worker settles a job on the context it ran it with -- it
+// deletes the job on success and releases it with a backoff on failure -- so
+// cancelling that context is cancelling the settlement. The job stays reserved
+// and invisible until its lease expires, then comes back with an attempt
+// already spent, on every deploy, with nothing reporting it. What the stop does
+// instead is tell the worker to take no more work, which ends the loop once
+// what it is holding is finished and settled.
+//
+// grace bounds the wait, because a handler that ignores its context would
+// otherwise hold the process open until the orchestrator kills it -- and being
+// killed is the abandoned lease again, with none of the settling done. When it
+// elapses the context is cancelled after all: that is the worse outcome chosen
+// deliberately over an unbounded one, and the number that decides it is
+// config.Queue.ShutdownGrace.
+func DrainWorker(ctx context.Context, w *queue.Worker, stopped <-chan struct{}, grace time.Duration) (int, error) {
+	run, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	returned := make(chan struct{})
+	defer close(returned)
+
+	go func() {
+		select {
+		case <-stopped:
+		case <-returned:
+			return
+		}
+
+		// Restart is what the worker calls the flag that ends the loop after
+		// the batch in flight, because `aru queue:restart` sets the same one. A
+		// stop and a restart are the same request to a worker: finish what you
+		// are holding and do not take more.
+		w.Restart()
+
+		deadline := time.NewTimer(grace)
+		defer deadline.Stop()
+		select {
+		case <-deadline.C:
+			cancel()
+		case <-returned:
+		}
+	}()
+
+	return w.Daemon(run)
 }
 
 // registerHandlers is where a module's job handlers are wired.
