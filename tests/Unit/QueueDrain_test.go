@@ -66,6 +66,15 @@ func newDrainQueue(names ...string) *drainQueue {
 	return q
 }
 
+// withTimeout gives every job it is holding a timeout of its own, which is what
+// ends a handler that never returns on its own.
+func (q *drainQueue) withTimeout(d time.Duration) *drainQueue {
+	for i := range q.pending {
+		q.pending[i].Attributes.Timeout = d
+	}
+	return q
+}
+
 func (q *drainQueue) Pop(ctx context.Context, _ string, _ int, _ time.Duration) ([]*jobs.Job, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -177,7 +186,7 @@ func TestAStoppedWorkerFinishesTheJobItWasRunning(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := bootstrap.DrainWorker(context.Background(), w, stopped, 10*time.Second)
+		_, err := bootstrap.DrainWorker(context.Background(), w, stopped)
 		done <- err
 	}()
 
@@ -239,7 +248,7 @@ func TestAStoppedWorkerReleasesTheJobThatFailed(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := bootstrap.DrainWorker(context.Background(), w, stopped, 10*time.Second)
+		_, err := bootstrap.DrainWorker(context.Background(), w, stopped)
 		done <- err
 	}()
 
@@ -279,22 +288,31 @@ func TestAStoppedWorkerReleasesTheJobThatFailed(t *testing.T) {
 
 // TestTheDrainIsBounded.
 //
-// The grace is what keeps the promise above from becoming an unbounded wait: a
-// handler that ignores its context cannot hold a deploy open, so the context is
-// cancelled once the grace is spent and the process leaves.
+// The promise above is not an unbounded wait, and what bounds it is not the
+// stop: a job carries the timeout that ends its handler, and one that ignores
+// its context is ended by that timeout whether or not anything asked the
+// process to leave. The stop means "reserve nothing more", so a second window
+// measured from it would be a second way to limit the same job.
+//
+// Which of the two ended the handler is readable from the error it saw.
+// context.DeadlineExceeded is the job's own timeout; context.Canceled would be
+// a stop reaching in and cutting work the store had already handed over -- and
+// the settlement the two tests above are about with it.
 func TestTheDrainIsBounded(t *testing.T) {
-	store := newDrainQueue("drain.hangs")
+	store := newDrainQueue("drain.hangs").withTimeout(100 * time.Millisecond)
 	started, stopped := make(chan struct{}), make(chan struct{})
+	ended := make(chan error, 1)
 
 	w := drainWorker(store, "drain.hangs", func(ctx context.Context, _ auth.Grant, _ *jobs.Job) error {
 		close(started)
 		<-ctx.Done()
+		ended <- ctx.Err()
 		return ctx.Err()
 	})
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := bootstrap.DrainWorker(context.Background(), w, stopped, 100*time.Millisecond)
+		_, err := bootstrap.DrainWorker(context.Background(), w, stopped)
 		done <- err
 	}()
 
@@ -306,9 +324,33 @@ func TestTheDrainIsBounded(t *testing.T) {
 
 	close(stopped)
 
+	var why error
+	select {
+	case why = <-ended:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the handler was never ended: nothing bounds one that ignores its context, and the deploy waits on it forever")
+	}
+
 	select {
 	case <-done:
 	case <-time.After(10 * time.Second):
-		t.Fatal("the worker outlived its shutdown grace: a handler that ignores its context holds the deploy open forever")
+		t.Fatal("the worker did not stop once the job it was holding was over")
+	}
+
+	if !errors.Is(why, context.DeadlineExceeded) {
+		t.Errorf("the handler ended with %v, want the job's own timeout: "+
+			"the stop cut work the store had already handed over", why)
+	}
+
+	settled := store.settlements()
+	if len(settled) != 1 {
+		t.Fatalf("the job was settled %d times, want once: %+v", len(settled), settled)
+	}
+	if settled[0].action != "release" {
+		t.Fatalf("the job that ran out of time was %sd, want released for another attempt", settled[0].action)
+	}
+	if settled[0].err != nil {
+		t.Errorf("it was released on a context that was already cancelled (%v): "+
+			"running out of time cost the job its lease as well as the attempt", settled[0].err)
 	}
 }

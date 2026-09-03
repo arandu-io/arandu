@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -68,7 +67,6 @@ func queueEnv(t *testing.T) {
 
 	for _, key := range []string{
 		"QUEUE_DEFAULT", "QUEUE_WORKERS", "QUEUE_RETRY_AFTER", "QUEUE_MAX_ATTEMPTS",
-		"QUEUE_SHUTDOWN_GRACE",
 	} {
 		t.Setenv(key, "")
 	}
@@ -179,74 +177,5 @@ func TestAnUnsetQueueSettingLeavesTheComponentsOwnAnswer(t *testing.T) {
 	}
 	if opts.MaxTries != cfg.Queue.MaxAttempts {
 		t.Errorf("the worker retries a job %d times and the configuration says %d", opts.MaxTries, cfg.Queue.MaxAttempts)
-	}
-}
-
-// The fifth queue variable, which is the one this application answers itself.
-//
-// The four above are handed to the queue component and left at zero when
-// nothing sets them, because zero is how that component is asked for its own
-// default. The shutdown grace has nothing further down to ask: it is read by
-// the signal path in bootstrap, and a zero there would be no grace at all --
-// the shutdown cancelling the settlement it is supposed to be waiting for. So
-// this one carries a number, and these are the cases that keep it honest.
-
-// TestTheShutdownGraceReachesTheDrainWithoutBeingSet.
-func TestTheShutdownGraceReachesTheDrainWithoutBeingSet(t *testing.T) {
-	queueEnv(t)
-
-	cfg, err := appconfig.Load()
-	if err != nil {
-		t.Fatalf("loading the configuration: %v", err)
-	}
-
-	if cfg.Queue.ShutdownGrace <= 0 {
-		t.Fatalf("an unset QUEUE_SHUTDOWN_GRACE leaves %s: a worker asked to stop would cancel "+
-			"the settlement of the job it is holding", cfg.Queue.ShutdownGrace)
-	}
-	// Shorter than the thirty seconds an orchestrator waits before SIGKILL, or
-	// the grace is a promise the process is not allowed to keep.
-	if cfg.Queue.ShutdownGrace >= 30*time.Second {
-		t.Errorf("the default shutdown grace is %s, which outlives the signal that starts it",
-			cfg.Queue.ShutdownGrace)
-	}
-}
-
-// TestTheShutdownGraceIsRead.
-func TestTheShutdownGraceIsRead(t *testing.T) {
-	queueEnv(t)
-	t.Setenv("QUEUE_SHUTDOWN_GRACE", "12")
-
-	cfg, err := appconfig.Load()
-	if err != nil {
-		t.Fatalf("loading the configuration: %v", err)
-	}
-
-	if cfg.Queue.ShutdownGrace != 12*time.Second {
-		t.Errorf("the drain is given %s, want 12s: QUEUE_SHUTDOWN_GRACE was read and dropped",
-			cfg.Queue.ShutdownGrace)
-	}
-}
-
-// TestAnUnusableShutdownGraceStopsTheBoot.
-//
-// A value that is present and cannot be used names itself rather than falling
-// back to the default. Zero and a negative are refused with the unparseable
-// ones: a grace of none is a shutdown that abandons every job it was holding,
-// and it would arrive from an .env that reads as if it had asked for something.
-func TestAnUnusableShutdownGraceStopsTheBoot(t *testing.T) {
-	for _, value := range []string{"0", "-1", "30s", "half a minute"} {
-		t.Run(value, func(t *testing.T) {
-			queueEnv(t)
-			t.Setenv("QUEUE_SHUTDOWN_GRACE", value)
-
-			cfg, err := appconfig.Load()
-			if err == nil {
-				t.Fatalf("QUEUE_SHUTDOWN_GRACE=%q loaded as %s", value, cfg.Queue.ShutdownGrace)
-			}
-			if !strings.Contains(err.Error(), "QUEUE_SHUTDOWN_GRACE") {
-				t.Errorf("the failure is %q and does not name the variable that caused it", err)
-			}
-		})
 	}
 }

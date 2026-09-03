@@ -185,12 +185,12 @@ func work(ctx context.Context, k *kernel.Kernel, store queue.Queue, failures fai
 	// put one. Nothing is lost by it: the status is anything other than zero
 	// only when a memory limit stops the worker, and this one sets none, so the
 	// interrupt above is the only way the loop ends.
-	_, err = DrainWorker(ctx, w, signalled.Done(), cfg.ShutdownGrace)
+	_, err = DrainWorker(ctx, w, signalled.Done())
 	return err
 }
 
-// DrainWorker runs the worker until stopped is closed, then gives what it had
-// already reserved until grace elapses to settle.
+// DrainWorker runs the worker until stopped is closed, then lets it finish and
+// settle what it had already reserved.
 //
 // It is exported for the reason WorkerOptions is: the loop does not return
 // until it is interrupted, so the only way to ask what a shutdown does to a job
@@ -205,42 +205,26 @@ func work(ctx context.Context, k *kernel.Kernel, store queue.Queue, failures fai
 // instead is tell the worker to take no more work, which ends the loop once
 // what it is holding is finished and settled.
 //
-// grace bounds the wait, because a handler that ignores its context would
-// otherwise hold the process open until the orchestrator kills it -- and being
-// killed is the abandoned lease again, with none of the settling done. When it
-// elapses the context is cancelled after all: that is the worse outcome chosen
-// deliberately over an unbounded one, and the number that decides it is
-// config.Queue.ShutdownGrace.
-func DrainWorker(ctx context.Context, w *queue.Worker, stopped <-chan struct{}, grace time.Duration) (int, error) {
-	run, cancel := context.WithCancel(ctx)
-	defer cancel()
-
+// The wait is not unbounded, and no number here makes it so: a job carries the
+// timeout that ends its handler, and a handler that ignores its context is
+// stopped by that timeout whether or not anything asked the process to leave.
+func DrainWorker(ctx context.Context, w *queue.Worker, stopped <-chan struct{}) (int, error) {
 	returned := make(chan struct{})
 	defer close(returned)
 
 	go func() {
 		select {
 		case <-stopped:
-		case <-returned:
-			return
-		}
-
-		// Restart is what the worker calls the flag that ends the loop after
-		// the batch in flight, because `aru queue:restart` sets the same one. A
-		// stop and a restart are the same request to a worker: finish what you
-		// are holding and do not take more.
-		w.Restart()
-
-		deadline := time.NewTimer(grace)
-		defer deadline.Stop()
-		select {
-		case <-deadline.C:
-			cancel()
+			// Restart is what the worker calls the flag that ends the loop
+			// after the batch in flight, because `aru queue:restart` sets the
+			// same one. A stop and a restart are the same request to a worker:
+			// finish what you are holding and do not take more.
+			w.Restart()
 		case <-returned:
 		}
 	}()
 
-	return w.Daemon(run)
+	return w.Daemon(ctx)
 }
 
 // registerHandlers is where a module's job handlers are wired.
