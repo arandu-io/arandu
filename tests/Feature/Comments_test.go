@@ -161,6 +161,23 @@ func TestTheCommentPagesAreWholeDocuments(t *testing.T) {
 	}
 }
 
+// TestEveryCommentPageCarriesTheApplicationName: the header's brand is the
+// application name on every comment screen, the same way it is on the notes
+// they sit under.
+func TestEveryCommentPageCarriesTheApplicationName(t *testing.T) {
+	const name = "Ledger Of Record"
+	t.Setenv("APP_NAME", name)
+	f := newNotesFixture(t)
+	note := f.write(t, f.ana, "Groceries")
+	address := f.comment(t, f.ana, note, "Add coffee.")
+
+	for _, page := range []string{note + "/comments", note + "/comments/create", address, address + "/edit"} {
+		if !strings.Contains(f.ana.Get(page).AssertOk().GetContent(), name) {
+			t.Errorf("%s does not carry the application name %q", page, name)
+		}
+	}
+}
+
 func TestCommentsNeedSomebodySignedIn(t *testing.T) {
 	app := tests.Booted(t)
 	guest := arandutest.NewClient(t, app.Kernel.Handler())

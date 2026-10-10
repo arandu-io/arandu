@@ -6,7 +6,6 @@ import (
 	"github.com/arandu-io/framework/http"
 	"github.com/arandu-io/hesape/auth"
 	hhttp "github.com/arandu-io/hesape/http"
-	"github.com/arandu-io/hesape/view"
 
 	"github.com/arandu-io/arandu/storage/framework/views"
 )
@@ -69,7 +68,8 @@ var _ http.Indexer = (*HomeController)(nil)
 // reason the view is compiled instead of interpreted.
 //
 // view.Page is the chrome the layout draws, embedded rather than repeated.
-// view.New fills the title, the flash and the CSRF token the middleware issued
+// newPage puts the application name on it, and view.New, which newPage
+// calls, fills the title, the flash and the CSRF token the middleware issued
 // for this request -- the token every write from this page carries, in the
 // sign-out form and in hx-headers. It also fills the navigation's addresses
 // from the route table, by name, and none of them is written here: the
@@ -96,8 +96,7 @@ func (c *HomeController) Index(ctx *hhttp.Context) error {
 		}
 	}
 
-	page := view.New(ctx, c.appName)
-	page.AppName = c.appName
+	page := newPage(ctx, c.appName, c.appName)
 	page.Authenticated = signedIn
 	page.UserName = name
 

@@ -160,8 +160,8 @@ routes/web.go                        r.Action("POST", "/webhooks/newsletter", ..
 bootstrap/app.go                     Notes *services.NoteService, in App, and Notes: notes where Build returns App
 bootstrap/app.go                     listeners.NewNotifyNoteAuthor(notifier),
 bootstrap/app.go                     notes := services.NewNoteService(db).WithNewsletter(newsletter(cfg.Services.Newsletter))
-bootstrap/app.go                     Note:    controllers.NewNoteController(notes),
-bootstrap/app.go                     Comment: controllers.NewCommentController(services.NewCommentService(db, notes)),
+bootstrap/app.go                     Note:    controllers.NewNoteController(cfg.App.Name, notes),
+bootstrap/app.go                     Comment: controllers.NewCommentController(cfg.App.Name, services.NewCommentService(db, notes)),
 bootstrap/app.go                     NewsletterWebhook: controllers.NewNewsletterWebhookController(...), two lines
 bootstrap/app.go                     _ ".../storage/framework/views/partials"   (once no other partial is left)
 bootstrap/app.go                     func newsletter, at the end of the file

@@ -30,7 +30,7 @@ answer is `arandu-api`.
 | --- | --- |
 | page | `resources/views/<area>/<action>.kyse.go`: `//go:build kyse`, `@extends('layouts.app')`, and a data struct that embeds `view.Page` (`github.com/arandu-io/hesape/view`), asserted with `var _ view.Layout = XData{}` |
 | fragment | `resources/views/partials/<name>.kyse.go`, no `@extends`; its page draws it with `@include('partials.<name>')`, handing the page's data over |
-| chrome | `view.New(ctx, title)` in the controller: the title, the flash a rejected form left, the CSRF token the middleware issued |
+| chrome | `view.New(ctx, title)` in the controller: the title, the flash a rejected form left, the CSRF token the middleware issued, the navigation from the route table; the application name is configuration, so the controller sets `AppName` from what its constructor was given -- this project does both in `newPage`, in `app/Http/Controllers/Controller.go` |
 | answering | `ctx.View("notes.index", data)` for the page, `ctx.Fragment(http.StatusOK, "partials.notes_table", data)` for the fragment |
 | component | `github.com/arandu-io/kyse/components`, imported, never copied: an exported function taking its props struct |
 | behaviour | `ui.js`, bound once on `document`, dispatching on `data-*` attributes; this project registers its own in `resources/js/custom.js` with `arandu.ui.define` and `arandu.ui.action` |

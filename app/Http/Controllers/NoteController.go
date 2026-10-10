@@ -8,7 +8,6 @@ import (
 	fhttp "github.com/arandu-io/framework/http"
 	hhttp "github.com/arandu-io/hesape/http"
 	"github.com/arandu-io/hesape/pagination"
-	"github.com/arandu-io/hesape/view"
 
 	requests "github.com/arandu-io/arandu/app/Http/Requests"
 	resources "github.com/arandu-io/arandu/app/Http/Resources"
@@ -30,19 +29,21 @@ import (
 // router -- validation.Errors back to the form with the messages and what was
 // typed, a missing row as 404, a refusal as 403 -- so no action maps one itself.
 //
-// view.New is the whole of a page's chrome: the title, what a rejected attempt
-// left in the flash, and the CSRF token the protecting middleware issued for this
-// request. No action issues a token, so the service is all this needs.
+// newPage is the whole of a page's chrome: the title, what a rejected attempt
+// left in the flash, the CSRF token the protecting middleware issued for this
+// request, and the application name the constructor was given. No action issues
+// a token, so the name and the service are all this needs.
 type NoteController struct {
 	Controller
 
-	svc *services.NoteService
+	appName string
+	svc     *services.NoteService
 }
 
 // NewNoteController returns the controller. bootstrap builds it and hands it to
-// the routes.
-func NewNoteController(svc *services.NoteService) *NoteController {
-	return &NoteController{svc: svc}
+// the routes, with the application name every page it renders carries.
+func NewNoteController(appName string, svc *services.NoteService) *NoteController {
+	return &NoteController{appName: appName, svc: svc}
 }
 
 // Compile-time proof of the seven actions fhttp.Router.Resource looks for. It
@@ -94,7 +95,7 @@ func (c *NoteController) Index(ctx *hhttp.Context) error {
 		rows = append(rows, c.row(ctx, n))
 	}
 	data := views.NotesIndexData{
-		Page:    view.New(ctx, "Notes"),
+		Page:    newPage(ctx, c.appName, "Notes"),
 		Notes:   rows,
 		NewURL:  ctx.URL("notes.create"),
 		NextURL: next,
@@ -122,7 +123,7 @@ func (c *NoteController) Show(ctx *hhttp.Context) error {
 	}
 
 	return ctx.View("notes.show", views.NotesShowData{
-		Page:      view.New(ctx, "Note"),
+		Page:      newPage(ctx, c.appName, "Note"),
 		Note:      c.row(ctx, found),
 		IndexURL:  ctx.URL("notes.index"),
 		EditURL:   ctx.URL("notes.edit", found.ID),
@@ -138,7 +139,7 @@ func (c *NoteController) Show(ctx *hhttp.Context) error {
 // was typed and the messages, from the flash the router left.
 func (c *NoteController) Create(ctx *hhttp.Context) error {
 	return ctx.View("notes.create", views.NotesCreateData{
-		Page:     view.New(ctx, "New note"),
+		Page:     newPage(ctx, c.appName, "New note"),
 		IndexURL: ctx.URL("notes.index"),
 		StoreURL: ctx.URL("notes.store"),
 	})
@@ -176,7 +177,7 @@ func (c *NoteController) Edit(ctx *hhttp.Context) error {
 	}
 
 	return ctx.View("notes.edit", views.NotesEditData{
-		Page:      view.New(ctx, "Edit note"),
+		Page:      newPage(ctx, c.appName, "Edit note"),
 		Form:      c.row(ctx, found),
 		ShowURL:   ctx.URL("notes.show", found.ID),
 		UpdateURL: ctx.URL("notes.update", found.ID),

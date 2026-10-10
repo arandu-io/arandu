@@ -132,6 +132,23 @@ func (f notesFixture) count(t *testing.T) int {
 // untitled is a note the request refuses: the title is blank once trimmed.
 var untitled = map[string]string{"title": "  ", "body": "Kept as typed."}
 
+// TestEveryNotesPageCarriesTheApplicationName: the header's brand is the
+// application name on every page of the resource, as it is on the landing
+// page. The request does not carry the name, so a page that took its chrome
+// from the request alone would draw the brand empty.
+func TestEveryNotesPageCarriesTheApplicationName(t *testing.T) {
+	const name = "Ledger Of Record"
+	t.Setenv("APP_NAME", name)
+	f := newNotesFixture(t)
+	address := f.write(t, f.ana, "Named")
+
+	for _, page := range []string{"/notes", "/notes/create", address, address + "/edit"} {
+		if !strings.Contains(f.ana.Get(page).AssertOk().GetContent(), name) {
+			t.Errorf("%s does not carry the application name %q", page, name)
+		}
+	}
+}
+
 func TestANoteWithoutATitleComesBackWithTheMessage(t *testing.T) {
 	f := newNotesFixture(t)
 

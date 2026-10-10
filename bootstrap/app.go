@@ -391,8 +391,8 @@ func Build(cfg appconfig.Config, db *database.DB) (App, error) {
 		// The example resource, the one nested under it, and what the
 		// newsletter provider posts back. Remove them with the list under
 		// "The example resource" in README.md.
-		Note:    controllers.NewNoteController(notes),
-		Comment: controllers.NewCommentController(services.NewCommentService(db, notes)),
+		Note:    controllers.NewNoteController(cfg.App.Name, notes),
+		Comment: controllers.NewCommentController(cfg.App.Name, services.NewCommentService(db, notes)),
 		NewsletterWebhook: controllers.NewNewsletterWebhookController(cfg.Services.NewsletterWebhook.Secret,
 			services.NewNewsletterEventService(db, cfg.Auth.Tenant)),
 	}

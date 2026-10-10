@@ -6,7 +6,6 @@ import (
 	fhttp "github.com/arandu-io/framework/http"
 	hhttp "github.com/arandu-io/hesape/http"
 	"github.com/arandu-io/hesape/pagination"
-	"github.com/arandu-io/hesape/view"
 
 	requests "github.com/arandu-io/arandu/app/Http/Requests"
 	models "github.com/arandu-io/arandu/app/Models"
@@ -31,19 +30,21 @@ import (
 // router -- validation.Errors back to the form with the messages and what was
 // typed, a missing row as 404, a refusal as 403 -- so no action maps one itself.
 //
-// view.New is the whole of a page's chrome: the title, what a rejected attempt
-// left in the flash, and the CSRF token the protecting middleware issued for this
-// request. No action issues a token, so the service is all this needs.
+// newPage is the whole of a page's chrome: the title, what a rejected attempt
+// left in the flash, the CSRF token the protecting middleware issued for this
+// request, and the application name the constructor was given. No action issues
+// a token, so the name and the service are all this needs.
 type CommentController struct {
 	Controller
 
-	svc *services.CommentService
+	appName string
+	svc     *services.CommentService
 }
 
 // NewCommentController returns the controller. bootstrap builds it and hands it to
-// the routes.
-func NewCommentController(svc *services.CommentService) *CommentController {
-	return &CommentController{svc: svc}
+// the routes, with the application name every page it renders carries.
+func NewCommentController(appName string, svc *services.CommentService) *CommentController {
+	return &CommentController{appName: appName, svc: svc}
 }
 
 // Compile-time proof of the seven actions fhttp.Router.Resource looks for. It
@@ -76,7 +77,7 @@ func (c *CommentController) Index(ctx *hhttp.Context) error {
 		rows = append(rows, c.row(ctx, co))
 	}
 	return ctx.View("comments.index", views.CommentsIndexData{
-		Page:     view.New(ctx, "Comments"),
+		Page:     newPage(ctx, c.appName, "Comments"),
 		Comments: rows,
 		NewURL:   ctx.URL("notes.comments.create", parent),
 		NextURL:  page.SetPath(ctx.URL("notes.comments.index", parent)).NextPageURL(),
@@ -92,7 +93,7 @@ func (c *CommentController) Show(ctx *hhttp.Context) error {
 	}
 
 	return ctx.View("comments.show", views.CommentsShowData{
-		Page:      view.New(ctx, "Comment"),
+		Page:      newPage(ctx, c.appName, "Comment"),
 		Comment:   c.row(ctx, found),
 		IndexURL:  ctx.URL("notes.comments.index", found.NoteID),
 		EditURL:   ctx.URL("notes.comments.edit", found.ID),
@@ -105,7 +106,7 @@ func (c *CommentController) Show(ctx *hhttp.Context) error {
 func (c *CommentController) Create(ctx *hhttp.Context) error {
 	parent := ctx.Param("note")
 	return ctx.View("comments.create", views.CommentsCreateData{
-		Page:     view.New(ctx, "New comment"),
+		Page:     newPage(ctx, c.appName, "New comment"),
 		IndexURL: ctx.URL("notes.comments.index", parent),
 		StoreURL: ctx.URL("notes.comments.store", parent),
 	})
@@ -134,7 +135,7 @@ func (c *CommentController) Edit(ctx *hhttp.Context) error {
 	}
 
 	return ctx.View("comments.edit", views.CommentsEditData{
-		Page:      view.New(ctx, "Edit comment"),
+		Page:      newPage(ctx, c.appName, "Edit comment"),
 		Form:      c.row(ctx, found),
 		ShowURL:   ctx.URL("notes.comments.show", found.ID),
 		UpdateURL: ctx.URL("notes.comments.update", found.ID),
