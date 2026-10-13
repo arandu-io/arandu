@@ -55,7 +55,7 @@ three at once.
 | a screen or a part of one | a view, and maybe a partial | `arandu-view` |
 | an answer to a program rather than a person | `aru make:resource` | `arandu-api` |
 | work after the response, on a schedule or in reaction to a fact | `aru make:job`, `aru make:event`, `aru make:listener`, `aru make:notification` | `arandu-async` |
-| a loop that runs all the time and is the product: a stream, an engine, one replica of a cluster | a core in `app/Services/<name>`, an adapter module, by hand | `arandu-service` |
+| a service (cluster): the same API, called by machines, run as replicas, over a database another application owns | `aru make:model` with no `-m` over the existing tables | `arandu-service` |
 | a call to another system, a webhook, an assistant | `aru make:client`, `aru make:mcp-tool` | `arandu-integrations` |
 | who may do it | the policy | `arandu-policy` |
 | roles, balances, tags, Markdown, API docs | a module of the ecosystem | `arandu-ecosystem` |

@@ -26,7 +26,7 @@ test, limits and the gates -- and holds the rules of its family and no other's.
 | `arandu-api` | a JSON answer, a JSON Resource, problem+json, tokens, idempotency |
 | `arandu-view` | a page, a layout, a fragment, a component |
 | `arandu-async` | a job, a scheduled task, an event, a listener, a notification, a mail, a command |
-| `arandu-service` | a long-running loop that is the product: a stream or camera pipeline, an engine, one replica of a cluster |
+| `arandu-service` | a service (cluster): the same MVC API, called by machines, run as replicas, over a database another application owns |
 | `arandu-integrations` | a client of another system, a webhook, an MCP tool |
 | `arandu-policy` | authorization, a Grant, the tenant, `SystemGrant` |
 | `arandu-doctor` | `aru doctor` reported something, or a change is about to be called finished |

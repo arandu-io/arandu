@@ -1,96 +1,83 @@
 ---
 name: arandu-service
-description: A long-running service inside an Arandu (Go) application -- a loop that owns its own timers and connections rather than answering a request: a camera or stream pipeline, an inference engine, a consumer of a feed, a fleet supervisor, a worker that is one replica of a cluster. Use when the request is to "run this all the time", "process the stream", "keep N connections open", "port this worker/daemon", "run as a replica behind an orchestrator", "the service needs the GPU", or when kernel.Background, Start, Close, Health or Diagnose is involved. It is not CRUD (arandu-module), not a job or a scheduled task (arandu-async), not a client of another system (arandu-integrations).
+description: A service -- also called a cluster -- in an Arandu (Go) application. It is an API with the same MVC anatomy as any Arandu application (routes, controllers, requests, policies, services, models, resources) that runs as identical replicas, is called by machines with a token, and reads and writes a database another application owns and migrates. Use when the request is to "create a service", "create a cluster", "a worker API", "a replica behind the platform", "read the platform's tables", "port this worker", or when the database already exists and its migrations live elsewhere. Covers aru make:model without a migration, model.TableSpec over an existing table, RequireToken with a TokenResolver, SystemGrant for work without a request, and a long-running loop fed by services.
 license: MIT
 ---
 
-# A long-running service
+# A service (cluster)
 
 ## When to use
 
-The work never finishes on its own: it opens connections, keeps them alive,
-and reacts to what arrives on them until the process is asked to stop. No
-entity, no table, no request starts it. If the work is "do X, retry until it
-is done" it is a job; if it is "do X every night" it is a task -- both are
-`arandu-async`. If it is "call Y and read the answer" it is a client --
-`arandu-integrations`. This skill is for the loop that is the product.
+The application answers machines rather than people, runs as more than one
+identical replica, and its tables belong to another application that creates
+and migrates them. Everything else is an API, unchanged: a request goes route,
+controller, request, policy, service, model, resource. If the application owns
+its schema and people log into it, it is not a service -- start at
+`arandu-feature`.
 
 ## Before you start
 
-- Read the optional interfaces in `github.com/arandu-io/hesape/foundation`:
-  `Bootable`, `Background`, `Closable`, `Health` and `Diagnostic`. A service is
-  a `foundation.Module` that implements the last five, and nothing else.
-- Read a module of the framework that already runs a loop: the scheduler
-  (`github.com/arandu-io/framework/scheduler`) and the outbox relay
-  (`github.com/arandu-io/framework/events`). Both validate in `Boot`, run in
-  `Start`, and stop when the context ends.
-- Know where it runs. `aru serve` calls `Kernel.Run`, which boots every module
-  and then calls `Start` on each `Background`. Every other command boots and
-  never starts: `aru doctor`, `aru migrate`, `aru queue:work` do not run your
-  loop, and must not.
-- Decide the two halves of the boundary first: where the work comes from (a
-  source) and where the results go (a sink). The service owns neither. Billing,
-  tenancy, persistence and notification are the application's, on the other
-  side of those two interfaces.
+- Read `arandu-feature`, `arandu-http`, `arandu-api`, `arandu-policy` and
+  `arandu-module`. A service uses all of them as they are; this skill only adds
+  what differs.
+- Find the application that owns the database and read its migrations for
+  every table you will touch. That repository is where any change of shape
+  starts.
+- List the tables, which are read and which are written. That list is the
+  database role this service connects with.
+- Decide how replicas divide the work: a column the owner writes -- an instance
+  assignment -- read with the replica's configured identity. The framework
+  knows nothing about replicas, and does not need to.
 
 ## Contracts and imports
 
 | piece | contract |
 | --- | --- |
-| core | `app/Services/<name>/`: plain Go over the standard library. It imports nothing from `github.com/arandu-io/...`, and a test of its own fails the build when it does. This is what lets the loop be benchmarked and tested without booting an application |
-| boundary | `app/Services/<name>/contract`: the `Source` the work comes from and the `Sink` the results go to, as interfaces. The application implements both |
-| engine | anything expensive or hardware-bound sits behind an interface in the core, with a fake beside it, so the supervisor and the tests cannot tell which one they hold |
-| adapter | `app/Modules/<name>/module.go`: the only file that imports both the core and the framework. It is a `foundation.Module` (`Name`, `Routes`) and implements `Bootable`, `Background`, `Closable`, `Health` and `Diagnostic` from `github.com/arandu-io/hesape/foundation` |
-| `Boot(ctx) error` | validates and returns: binaries on PATH, files that must exist, a source that answers. It starts nothing |
-| `Start(ctx) error` | runs the loop and blocks until `ctx` ends. A loop stopped because it was asked to stop returns nil, not `context.Canceled` |
-| `Close(ctx) error` | releases what `Boot` and `Start` acquired, within the deadline on `ctx` |
-| `Health(ctx) error`, `Diagnose(ctx) []string` | what `/_arandu/health` and the error page read: one error, or sentences a person can act on |
-| configuration | a struct of the service's settings in `config/<name>.go`, a field on `config.Config` and a `load<Name>()` called from `config.Load`. Read once, at boot, never inside the loop |
-| a machine calling it | `middleware.RequireToken` (`github.com/arandu-io/framework/http/middleware`) with a `TokenResolver` that answers the digest of the configured secret with a `Subject` of its own: an id naming the caller, the tenant, and only the `Actions` it may use |
+| route, controller, request, resource | `routes/web.go`, `app/Http/Controllers`, `app/Http/Requests`, `app/Http/Resources`, exactly as `arandu-http` and `arandu-api` describe |
+| policy | `app/Policies`, as `arandu-policy` describes; its actions are the ones the machine caller's token carries |
+| service | `app/Services/<n>Service.go`, as `arandu-module` describes: it orders the use case, opens the transaction and stores the event |
+| model | `app/Models/<n>.go`, from `aru make:model` with no `-m`. Its `model.TableSpec` (`github.com/arandu-io/hesape/database/model`) names the existing table: `Name`, `PrimaryKey`, `KeyType`, `ManualKey` when whoever inserts writes the key, `NoTimestamps` or the timestamp column names, `TenantColumn`, or `Global` for a table every tenant shares |
+| migrations | none. `database/migrations` stays empty and no deploy runs `aru migrate` |
+| machine caller | `middleware.RequireToken` (`github.com/arandu-io/framework/http/middleware`) with a `TokenResolver` over the secret in `config/`, answering a `Subject` of its own: an id naming the caller, the tenant, and only the `Actions` it uses |
+| work without a request | `security.SystemGrant(<action>, <tenant>)` with `//arandu:system-grant <reason>` on the same line; the tenant is the owner of the row in the database, never something the work carried in |
+| events | `outbox.Store` in the transaction of the write. The owner's relay delivers them, because the outbox is a table and not the process that wrote it |
+| replica | `config/<n>.go` holds the instance identity, read once at boot; every other setting is the same on every replica |
+| a long-running loop | a core in `app/Services/<n>/` in plain Go, fed and drained by services through `Source` and `Sink` interfaces, wrapped by `app/Modules/<n>/module.go`, which implements `Bootable`, `Background`, `Closable`, `Health` and `Diagnostic` from `github.com/arandu-io/hesape/foundation` |
 
 ## Procedure
 
-1. **Write the core first, without the framework.** The loop, its supervisor
-   and its engine live in `app/Services/<name>/` and import only the standard
-   library and each other. Add the test that walks the package's imports and
-   fails on `github.com/arandu-io/`.
-2. **Name the boundary.** `contract.Source` and `contract.Sink` are
-   interfaces in the core. A file, an HTTP feed or the orchestrator's API is
-   a `Source` the application writes; a database, a webhook or a log is a
-   `Sink`. An example implementation may live under `cmd/` or `tests/` -- it
-   is never the default.
-3. **Write the adapter.** `app/Modules/<name>/module.go` builds the core from a
-   config struct, and splits the lifecycle: what can fail fast goes in `Boot`,
-   the loop goes in `Start`, the release goes in `Close`. Nothing starts a
-   goroutine before `Start` is called.
-4. **Put the settings in `config/`.** One struct, one loader, environment
-   names with the service's prefix. Values that are objects -- a dialer, an
-   engine, a sink -- are built in `bootstrap/app.go`, not read from the
-   environment.
-5. **Register it in `bootstrap/app.go`.** Build the engine, the source and the
-   sink there, hand them to the module's constructor, and add the module to
-   `k.Register(...)`. That one list is what makes `aru serve` start it, the
-   health endpoint ask it, and the doctor see it.
-6. **Expose an HTTP surface only through the router.** Its routes are
-   registered in `Routes`, as `arandu-http` and `arandu-api` describe. A
-   second `http.Server` inside the service is a surface no tool can see.
-7. **Guard machine callers with a token.** A `TokenResolver` over the secret
-   in `config/`, behind `RequireToken`, on the routes a program calls. CORS,
-   when a browser on another origin reads them, goes in the same group.
+1. **Connect with a role of its own.** `SELECT` on what is read, `INSERT` or
+   `UPDATE` on what is written, nothing else. The connection string goes in
+   `config/database.go` like any other.
+2. **Map the tables.** `aru make:model <n> --fields "..."` with no `-m`, the
+   fields copied from the owner's migration, then the `TableSpec` adjusted to
+   the table as it is, then `aru model:build`.
+3. **Pin the schema.** CI migrates a database with the owner's migrations at a
+   pinned version and runs this service's feature tests against it. A field
+   with no column fails the build, not production.
+4. **Build the use cases as an API does.** Policy, service, request,
+   controller and resource, with their generators, completed inside the custom
+   blocks.
+5. **Register the routes.** `routes/web.go`, the group machines call behind
+   `RequireToken`; liveness outside it. Paths that clients already call keep
+   their exact form.
+6. **Write the token resolver.** It compares the digest in constant time, and
+   an empty secret refuses every token rather than accepting them.
+7. **Add the loop, when there is one.** The core in plain Go; its `Source` and
+   `Sink` implemented by services; the module validates in `Boot`, runs in
+   `Start`, releases in `Close`, and is registered in `bootstrap.Build`.
+8. **Ship one binary.** The Dockerfile builds `.` and runs `serve`.
 
 ## Commands
 
-- `aru serve` -- boots the application and starts every `Background` module.
-- `aru doctor` -- the contracts, including that the module is registered.
-- `aru skills:sync` -- brings this skill and its siblings in step with the skeleton.
-
-There is no generator for a service yet: the files above are written by hand,
-in the layout this skill names.
+- `aru make:model <n> --fields "..."`, with no `-m`, and `aru model:build`
+- `aru make:policy`, `aru make:service`, `aru make:request`, `aru make:controller`, `aru make:resource`
+- `aru serve`, `aru doctor`, `aru skills:sync`
 
 ## Example
 
-A service that reads from a source and hands each item to a sink, with the
-token a machine caller presents:
+A model over a table another application owns, and the token a machine caller
+presents:
 
 ```go compile
 package example
@@ -98,129 +85,32 @@ package example
 import (
 	"context"
 	"crypto/subtle"
-	"errors"
-	"fmt"
-	"os/exec"
-	"sync"
 	"time"
 
 	"github.com/arandu-io/framework/http/middleware"
 	"github.com/arandu-io/hesape/auth"
-	"github.com/arandu-io/hesape/foundation"
-	"github.com/arandu-io/hesape/routing"
+	"github.com/arandu-io/hesape/database/model"
 )
 
-// Source is where the work comes from. In a project it lives in the core's
-// contract package, and the application implements it.
-type Source interface {
-	Next(ctx context.Context) (string, error)
+// EngineCamera is one row of engine_cameras. Another application creates
+// and migrates the table; this service reads it and never changes its shape.
+type EngineCamera struct {
+	model.Model
+
+	ID             string    `db:"id"`
+	TenantID       string    `db:"tenant_id"`
+	OrganizationID string    `db:"organization_id"`
+	CreatedAt      time.Time `db:"created_at"`
+	UpdatedAt      time.Time `db:"updated_at"`
 }
 
-// Sink is where a result goes. The service never decides what happens to it.
-type Sink interface {
-	Deliver(ctx context.Context, result string) error
-}
-
-// Stream is the adapter: the one type that knows both the loop and the
-// framework.
-type Stream struct {
-	source Source
-	sink   Sink
-	ffmpeg string
-
-	mu      sync.Mutex
-	running bool
-	last    error
-}
-
-var (
-	_ foundation.Module     = (*Stream)(nil)
-	_ foundation.Bootable   = (*Stream)(nil)
-	_ foundation.Background = (*Stream)(nil)
-	_ foundation.Closable   = (*Stream)(nil)
-	_ foundation.Health     = (*Stream)(nil)
-	_ foundation.Diagnostic = (*Stream)(nil)
-)
-
-// NewStream refuses a missing half of the boundary at construction.
-func NewStream(source Source, sink Sink, ffmpeg string) (*Stream, error) {
-	if source == nil || sink == nil {
-		return nil, errors.New("stream: a source and a sink are required")
-	}
-	return &Stream{source: source, sink: sink, ffmpeg: ffmpeg}, nil
-}
-
-// Name is the module's stable slug.
-func (s *Stream) Name() string { return "stream" }
-
-// Routes registers nothing here; the HTTP surface is arandu-http's.
-func (s *Stream) Routes(r *routing.Router) {}
-
-// Boot validates what would make the loop fail, and starts nothing.
-func (s *Stream) Boot(ctx context.Context) error {
-	if _, err := exec.LookPath(s.ffmpeg); err != nil {
-		return fmt.Errorf("stream: %s is not on PATH: %w", s.ffmpeg, err)
-	}
-	return nil
-}
-
-// Start runs until ctx ends. Stopping because it was asked to is success.
-func (s *Stream) Start(ctx context.Context) error {
-	s.setRunning(true)
-	defer s.setRunning(false)
-	for {
-		item, err := s.source.Next(ctx)
-		if ctx.Err() != nil {
-			return nil
-		}
-		if err == nil {
-			err = s.sink.Deliver(ctx, item)
-		}
-		if err != nil {
-			s.record(err)
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-time.After(time.Second):
-			}
-		}
-	}
-}
-
-// Close releases what Boot and Start acquired. This one holds nothing.
-func (s *Stream) Close(ctx context.Context) error { return nil }
-
-// Health answers the health endpoint.
-func (s *Stream) Health(ctx context.Context) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if !s.running {
-		return errors.New("stream: the loop is not running")
-	}
-	return nil
-}
-
-// Diagnose is what the error page shows next to an unrelated failure.
-func (s *Stream) Diagnose(ctx context.Context) []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.last == nil {
-		return nil
-	}
-	return []string{"stream: the last item failed: " + s.last.Error()}
-}
-
-func (s *Stream) setRunning(v bool) {
-	s.mu.Lock()
-	s.running = v
-	s.mu.Unlock()
-}
-
-func (s *Stream) record(err error) {
-	s.mu.Lock()
-	s.last = err
-	s.mu.Unlock()
-}
+// engineCameraTable maps the table as it is. ManualKey: the owner writes the
+// id, so nothing here fills it.
+var engineCameraTable = model.NewTable(model.TableSpec{
+	Name:      "engine_cameras",
+	New:       func() model.Entity { return new(EngineCamera) },
+	ManualKey: true,
+})
 
 // ServiceToken lets one other system call the service's routes. It is a
 // TokenResolver for RequireToken, over a secret read from config/.
@@ -238,9 +128,9 @@ func NewServiceToken(secret, tenant string) ServiceToken {
 	return ServiceToken{
 		digest: middleware.DigestToken(secret),
 		caller: auth.Subject{
-			ID:      "service:orchestrator",
+			ID:      "service:platform",
 			Tenant:  tenant,
-			Actions: []auth.Action{"stream.sync"},
+			Actions: []auth.Action{"cameras.view", "cameras.sync"},
 		},
 		off: secret == "",
 	}
@@ -257,35 +147,37 @@ func (t ServiceToken) ResolveToken(ctx context.Context, d middleware.TokenDigest
 
 ## Do not
 
-- Write a second `main` that builds the service by hand -- its own config
-  loader, signal handling, logger and `http.Server`. That binary is invisible
-  to `aru doctor`, the route list, the API document and the skills, and the
-  application `aru new` wrote becomes an empty scaffold nobody deploys.
-- Start a goroutine in a constructor or in `Boot`. `aru doctor` and every other
-  command boot the application; only `aru serve` starts it.
-- Read the environment inside the loop. Two cameras started a minute apart
-  must not disagree about a setting.
-- Put tenancy, billing or persistence in the core. They arrive through the
-  `Sink` or leave through it.
-- Write a session check for a machine caller. A program presents a token;
-  `RequireToken` and a resolver are the guard.
-- Use a scheduled task for the service's own timers. The supervisor owns them,
-  and a second clock races the first.
+- Write a migration, a production seeder or `aru migrate` in the service. A
+  change of shape is a migration in the owner, first.
+- Import the owner's `app/` packages. The contract between the two is the
+  schema and the events in the outbox, not code.
+- Put a query, a disk write or a call to the engine in a controller. The
+  controller reads the input, calls a service and picks the answer.
+- Read the tenant from a path, a query, a body or a header. It comes from the
+  token's `Subject` or from the owner of the row.
+- Answer a machine with a session, a login or a view. A program presents a
+  token.
+- Leave a diagnostics route open because the address is private.
+- Write a second `main`, an `http.Server` or an environment reader outside
+  `config/`. That binary is invisible to `aru doctor`, the route list and the
+  API document.
+- Start a goroutine in a constructor or in `Boot`. Only `aru serve` starts the
+  loop.
 
 ## Extending it
 
-A new source or sink is a new implementation of the interface, wired in
-`bootstrap/app.go`; the core does not change. A new knob is a field in the
-service's config struct and in its loader. A second engine is a second
-implementation behind the same interface, chosen by configuration at boot.
+A new table is a migration in the owner, then a model here in the same deploy
+cycle. A new route is a controller, a request and a resource, as in any API. A
+new caller is another resolver, or another `Subject`, with the narrowest
+actions it needs. A new source or sink of the loop is a service implementing
+the interface; the core does not change.
 
 ## Wiring
 
-In `bootstrap/app.go`, inside `Build`: build the engine, the source and the
-sink from `cfg.<Name>`, hand them to the module's constructor, and add the
-module to `k.Register(...)` beside the others. Return it in `App` when a
-command or a test needs it. The token resolver goes on the route group that
-the module's `Routes` registers.
+In `bootstrap/app.go`, inside `Build`: the database connection from `config/`,
+the outbox over it, the services, the controllers in `routes.Deps`, the token
+resolver on the route group that needs it, and the loop's module in
+`k.Register(...)`. Return in `App` what a command or a test needs.
 
 One case changes `main.go`: an engine that must run on the process's main
 thread. CUDA sessions of ONNX Runtime are one -- created off the main thread
@@ -309,39 +201,37 @@ func main() {
 }
 ```
 
-The application is still the one `bootstrap` composes. `Dispatch` takes a
-command and its arguments and builds the application itself, so there is no
-parameter to hand the engine through: `Build` asks the engine package for the
-builder `Init` prepared, and that one handoff is the only package-level state
-this skill accepts. `Limits` says why.
+`Dispatch` takes a command and its arguments and builds the application
+itself, so there is no parameter to hand the engine through: `Build` asks the
+engine package for the builder `Init` prepared. That one handoff is the only
+package-level state this skill accepts.
 
 ## Acceptance test
 
-- The core: a test that fails when any package under `app/Services/<name>`
-  imports `github.com/arandu-io/`.
-- The loop: `Start` driven with the fake engine, a source that yields a fixed
-  list and a sink that records, then the context cancelled -- every item
-  delivered, and `Start` returns nil.
-- The lifecycle: `Boot` refuses what is missing with a sentence that names it;
-  `Health` fails before `Start` and passes during it; `Close` returns within
-  its deadline.
-- The wiring: a feature test that builds the application with `bootstrap.Build`
-  and finds the module among the registered ones.
-- The guard: a route behind `RequireToken` answers 401 without the token, with
-  a wrong one and with an empty configured secret, and passes with the right
-  one.
+- The schema: the feature tests pass against a database migrated with the
+  owner's migrations at the pinned version.
+- The routes: every protected route answers 401 without a token, with a wrong
+  one and with an empty configured secret, and passes with the right one;
+  `aru routes` lists each with its controller.
+- A write: the row and its event stored in one transaction, and a refused
+  write storing neither.
+- Work without a request: the row lands in the tenant of the record's owner,
+  whatever the input said.
+- The loop, when there is one: `Start` driven with a fake engine, a source
+  that yields a fixed list and a sink that records, then the context
+  cancelled -- every item delivered, and `Start` returns nil.
+- The replicas: a row assigned to another instance is not processed here.
 
 ## Limits
 
-There is no `make:service` generator and no service-shaped skeleton: the files
-are written by hand and `aru new` still writes views a headless service does
-not use. There is no framework contract for the main thread, which is why the
-`main.go` above and its one handoff exist. Process metrics are gauges only --
-no counter, no histogram, no labels beyond tenant -- so a service that needs
-percentiles keeps a registry of its own in the core. Replicas have no identity
-in the framework: N identical instances behind an orchestrator each receive
-their share through the `Source`, and the `Locker` only makes a task run on one
-replica, it does not divide work among them.
+There is no generator and no skeleton for a service: `aru new` still writes
+views, session authentication and mail, which a service removes. There is no
+framework contract for the main thread, which is why the `main.go` above and
+its one handoff exist. Process metrics are gauges only -- no counter, no
+histogram, no labels beyond tenant -- so a service that needs percentiles keeps
+a registry of its own in the core. Replicas have no identity in the framework:
+the identity is a configuration value and the assignment a column the owner
+writes, and the `Locker` only makes a scheduled task run on one replica.
 
 ## Gates
 
