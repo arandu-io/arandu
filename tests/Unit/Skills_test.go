@@ -32,6 +32,7 @@ var familySkills = []string{
 	"arandu-api",
 	"arandu-view",
 	"arandu-async",
+	"arandu-service",
 	"arandu-integrations",
 	"arandu-policy",
 	"arandu-doctor",
