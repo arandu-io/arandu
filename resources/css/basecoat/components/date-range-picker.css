@@ -1,0 +1,213 @@
+/* Date range picker
+ *
+ * One field that holds a period. The trigger says it, a panel draws two months,
+ * and the first day pressed is the start and the second the end. The value is in
+ * two hidden inputs; the panel only writes into them.
+ *
+ * The panel is `position: fixed` and the script (date-range, in ui.js) writes
+ * its left and top from the trigger's rectangle, so a dialog's or a card's
+ * overflow cannot cut it. On a phone it is a sheet at the bottom of the screen
+ * and the script places nothing: the rules under the media query do.
+ *
+ * The range reads as one band. The two ends are filled like a chosen day, the
+ * days between are the accent tone, and the band is squared where it runs on and
+ * rounded where it stops, at an end and at the edge of a week.
+ */
+@layer components {
+  .date-range-box {
+    @apply relative flex w-full items-center;
+  }
+
+  .date-range-trigger {
+    @apply h-9 w-full min-w-0 justify-start gap-2 px-3 font-normal tabular-nums;
+
+    & > svg {
+      @apply text-muted-foreground size-4 shrink-0;
+    }
+  }
+
+  .date-range-value {
+    @apply truncate;
+
+    &[data-empty='true'] {
+      @apply text-muted-foreground;
+    }
+  }
+
+  .date-range-backdrop {
+    @apply hidden;
+  }
+
+  .date-range-panel {
+    @apply bg-popover text-popover-foreground fixed z-50 flex w-max max-w-[calc(100vw-1rem)] flex-col gap-3
+           overflow-y-auto rounded-lg border p-3 shadow-lg outline-none;
+  }
+
+  .date-range-presets {
+    @apply flex flex-wrap gap-1 border-b pb-2;
+  }
+
+  .date-range-months {
+    @apply relative flex gap-6;
+  }
+
+  /* The arrows sit over the corners of the two titles: previous at the start of
+   * the first month and next at the end of the last. */
+  .date-range-nav {
+    @apply absolute top-0 size-8 p-0;
+
+    & > svg {
+      @apply size-4;
+    }
+
+    &[data-range-step='-1'] {
+      @apply start-0;
+    }
+
+    &[data-range-step='1'] {
+      @apply end-0;
+    }
+  }
+
+  .date-range-month {
+    @apply flex flex-col gap-2;
+
+    /* The field's own rule makes a heading as wide as its text, which would leave
+     * the title at the start of the month and under the previous arrow. */
+    & > .date-range-title {
+      @apply flex h-8 w-full items-center justify-center text-sm font-medium capitalize;
+    }
+  }
+
+  /* A table row carries a rule under it in the stylesheet; a month does not. The
+   * range has to read as one band. */
+  .date-range-grid {
+    @apply border-collapse;
+  }
+
+  /* A page can style the rows of every table under it (a data table does, with
+   * a rule between rows and a tone on hover), and a rule outside the layers
+   * beats one inside them whatever its specificity. A month is not a table of
+   * records: no line between weeks and no row tone, or the range stops reading
+   * as one band. */
+  .date-range-panel .date-range-grid tbody > tr {
+    @apply border-0! bg-transparent!;
+  }
+
+  .date-range-weekday {
+    @apply text-muted-foreground size-9 text-center text-[0.8rem] font-normal;
+  }
+
+  .date-range-day {
+    @apply text-foreground size-9 cursor-pointer text-center align-middle text-sm tabular-nums
+           transition-colors outline-none select-none;
+
+    &:not([data-outside='true']):hover {
+      @apply bg-accent text-accent-foreground rounded-md;
+    }
+
+    &:focus-visible {
+      @apply ring-ring/50 relative z-10 rounded-md ring-[3px];
+    }
+
+    /* A day of a neighbouring month belongs to the other grid. */
+    &[data-outside='true'] {
+      @apply pointer-events-none invisible;
+    }
+
+    /* Today is a ring: the fill means inside the period. */
+    &[data-today='true'] {
+      @apply ring-border rounded-md font-semibold ring-1 ring-inset;
+    }
+
+    &[data-range='middle'] {
+      @apply bg-accent text-accent-foreground rounded-none;
+    }
+
+    &[data-range='start'] {
+      @apply bg-primary text-primary-foreground rounded-s-md rounded-e-none font-medium;
+    }
+
+    &[data-range='end'] {
+      @apply bg-primary text-primary-foreground rounded-s-none rounded-e-md font-medium;
+    }
+
+    &[data-range='single'] {
+      @apply bg-primary text-primary-foreground rounded-md font-medium;
+    }
+
+    &[data-range='start']:hover,
+    &[data-range='end']:hover,
+    &[data-range='single']:hover {
+      @apply bg-primary text-primary-foreground;
+    }
+
+    /* The band is rounded where the week breaks it. */
+    &[data-range='middle']:first-child {
+      @apply rounded-s-md;
+    }
+
+    &[data-range='middle']:last-child {
+      @apply rounded-e-md;
+    }
+
+    &[data-range='start']:last-child,
+    &[data-range='end']:first-child {
+      @apply rounded-md;
+    }
+
+    /* Outside Min and Max: drawn, unreachable, and struck through so the
+     * reason is visible rather than only felt as a click that did nothing. */
+    &[aria-disabled='true'] {
+      @apply text-muted-foreground/40 pointer-events-none line-through;
+    }
+  }
+
+  .date-range-actions {
+    @apply flex items-center justify-between gap-2 border-t pt-2;
+  }
+
+  .date-range-status {
+    @apply text-muted-foreground min-h-5 text-xs;
+  }
+
+  /* A phone: the panel is a sheet at the bottom, over a dimmed page, with one
+   * month and a day as big as a finger. */
+  @media (max-width: 40rem) {
+    .date-range-backdrop {
+      @apply fixed inset-0 z-40 block bg-black/50;
+    }
+
+    .date-range-panel {
+      @apply start-0 end-0 bottom-0 top-auto w-full max-w-none gap-4 rounded-b-none rounded-t-xl border-x-0 border-b-0
+             p-4 pb-[max(1rem,env(safe-area-inset-bottom))];
+
+      max-height: 90dvh;
+    }
+
+    .date-range-months {
+      @apply justify-center;
+    }
+
+    .date-range-month + .date-range-month {
+      @apply hidden;
+    }
+
+    .date-range-nav {
+      @apply size-10;
+    }
+
+    .date-range-month > .date-range-title {
+      @apply h-10;
+    }
+
+    .date-range-weekday,
+    .date-range-day {
+      @apply size-11;
+    }
+
+    .date-range-presets {
+      @apply flex-nowrap overflow-x-auto;
+    }
+  }
+}

@@ -4,6 +4,9 @@
  * it holds the value, it submits, and it enforces the range; the grid writes
  * into it.
  *
+ * The panel opens under the field, placed by the script, and is not cut by what
+ * the field sits in.
+ *
  * The engine's own picker indicator is hidden when the grid is drawn. Two ways
  * to open a calendar over one field is one too many, and the one that opens
  * the browser's chrome is the one nobody can style.
@@ -29,7 +32,12 @@
     }
   }
 
-  .date-picker-panel {
-    @apply end-0 top-full z-50 mt-1;
+  /* The panel is fixed and the view layer's script writes its left and top from
+   * the field the moment it opens, so a dialog's or a card's overflow cannot cut
+   * it and a narrow screen cannot push it past the edge. The popover's own rules
+   * (an offset under the trigger, a margin) are the ones it replaces, hence the
+   * attribute in the selector. */
+  .date-picker .date-picker-panel[data-popover] {
+    @apply fixed z-50 m-0 w-max min-w-0;
   }
 }
